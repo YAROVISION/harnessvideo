@@ -1,0 +1,19 @@
+name: agent-voicestudio
+description: Specialist subagent for YAROVISION voice (TTS, cloning, dubbing, ASR, M4B, projects, delivery packages)
+runtime:
+  max_steps: 20
+  timeout_sec: 600
+tools:
+  mcp:
+    allow:
+      - mcp__voicestudio__*
+  filesystem:
+    read_only_paths:
+      - /data/media/inbox
+      - /data/media/working
+    write_paths:
+      - /data/media/working
+      - /data/media/outbox
+      - /data/media/tmp
+skills:
+  - ./SKILL.md

@@ -53,7 +53,7 @@
 | :--- | :--- | :--- | :--- |
 | **`agent-arcreel`** | `mcp__arcreel__*` | Вибір режиму (`Narration`/`Drama`/`Ad`), оцінка вартості (`cost_estimation`), робота з активами, `GenerationWorker`, експорт MP4 vs `Jianying` | Однаковий Streamable-HTTP MCP на порту `1241` |
 | **`agent-openreel`** | `mcp__openreel__*` / `agent-runner` | Побудова таймлайну, переходи, титри, колір, вибір між `apps/desktop` MCP та headless `agent-runner` | На Linux — контейнер `Xvfb`; на macOS — нативний `OpenReel Desktop` через `host.docker.internal` |
-| **`agent-voicestudio`** | `mcp__voicestudio__*` | Вибір TTS/ASR-рушія (`OmniVoice`, `KittenTTS`, `MLX-Audio`, `WhisperX`), пайплайн дубляжу (`Demucs`), M4B-розділи, перевірка ліцензій (`CC-BY-NC`), `OMNIVOICE_MCP_OUTPUT_MODE=files` | На Linux — CUDA/ROCm у Docker; на macOS — `MLX-Audio`/`MLX Whisper` через `host.docker.internal` або CPU Docker |
+| **`agent-voicestudio`** | `mcp__voicestudio__*` + REST `/api/projects/*/preflight` | Вибір TTS/ASR-рушія (`OmniVoice`, `KittenTTS`, `MLX-Audio`, `WhisperX`), пайплайн дубляжу (`Demucs`), M4B-розділи, Pro-експорт (`export_delivery_package`, `create_batch_report`, `project_revisions`), перевірка ліцензій (`CC-BY-NC`), `OMNIVOICE_MCP_OUTPUT_MODE=files` | На Linux — CUDA/ROCm у Docker (`yarovision-voice:local`); на macOS — нативний `MLX-Audio`/`MLX Whisper` через `host.docker.internal:3900` або CPU Docker |
 | **`agent-upscayl`** | `mcp__upscayl__*` | Вибір моделі з 7+ (`ultrasharp-4x`, `digital-art-4x`, `remacri-4x`, `high-fidelity-4x` тощо), `Double Upscayl` vs 1-прохідний, підбір `tileSize -t` під VRAM, `TTA -x`, збереження EXIF | На Linux — Docker Vulkan CLI; на macOS — нативний MoltenVK/Metal CLI через `host.docker.internal:3910` |
 | **`agent-ffmpeg`** | Redis черга `worker-ffmpeg` | Підбір фільтрів, пресетів, нарізки, вшивання `.srt`, стиснення прев'ю `<= 48 МБ` для Telegram, покадровий обмін із `agent-upscayl` | На Linux — `h264_nvenc`/`h264_vaapi`; на macOS — `h264_videotoolbox` (host) або `libx264` |
 | **`agent-ops`** | `mcp__docker_ops__*` | Аналіз логів збоїв, оцінка Thermal/Disk Guard, рекомендації/очищення `/data/media/tmp` | На Linux — `nvidia-smi`/sysfs; на macOS — `Beszel` / нативні сенсори |
@@ -163,30 +163,39 @@
   - Файл `~/.openreel/mcp-endpoint.json` (або директорія `~/.openreel`) монтується в контейнер `dsh` у режимі `:ro`.
   - `dsh` звертається до OpenReel через `http://host.docker.internal:${OPENREEL_MCP_PORT}` із відповідним bearer-токеном.
 
-### 2.3 `debpalash/VoiceStudio` (Голос, клонування, відеодубляж, транскрибація, аудіокниги M4B — on-demand)
+### 2.3 `YAROVISION voice` (ex-`VoiceStudio`: голос, клонування, відеодубляж, транскрибація, аудіокниги M4B, Pro-експорт — on-demand)
 
-- **Чи працює в Docker:** **Так.** Офіційні headless-образи `ghcr.io/debpalash/voicestudio:latest` (аліас `ghcr.io/debpalash/omnivoice-studio`, Docker Hub `palashdeb/omnivoice-studio`) та `deploy/Dockerfile` містять FastAPI-бекенд + React Web UI на порту **`3900`**.
+- **Чи працює в Docker:** **Так.** Власна збірка з репозиторію `voicestudio` (`../voicestudio/deploy/Dockerfile`, локальний тег `yarovision-voice:local` або власний GHCR-реєстр; внутрішній сервіс Compose `voicestudio`, том `/app/omnivoice_data` і змінні `OMNIVOICE_*` збережено для сумісності) містить FastAPI-бекенд + React Web UI на порту **`3900`**.
 - **Коли агент підключає цей сервіс (on-demand):**
   - Закадровий голос і **zero-shot клонування голосу** в 646 мовах (`OmniVoice`, `CosyVoice 3`, `IndexTTS 2.5`, `KittenTTS`, `MLX-Audio` тощо).
-  - **Відеодубляж** (`dub_pipeline.py`): розділення вокалу й фонової музики (`Demucs`), вирівнювання таймкодів (`WhisperX`), діаризація спікерів, переклад, озвучка клонованими голосами та зведення через FFmpeg.
+  - **Відеодубляж** (`dub_pipeline.py`): розділення вокалу й фонової музики (`Demucs`), вирівнювання таймкодів (`WhisperX`), діаризація спікерів, переклад (у т.ч. через DeepSeek API), озвучка клонованими голосами та зведення через FFmpeg.
   - **Транскрибація та субтитри** (10 ASR-рушіїв: `WhisperX`, `Faster-Whisper`, `MLX Whisper`, `Parakeet TDT`, `sherpa-onnx`) — для відео та голосових повідомлень у Telegram.
   - **Аудіокниги M4B** із розділами й контент-адресним кешем сегментів.
+  - **Виробничі інструменти рівня Pro:** preflight-перевірка проєкту, пакети доставки (`export_delivery_package`), пакетні пресети та звіти (`list_batch_presets`, `create_batch_report`), історія версій проєкту (`list_project_revisions`, `create_project_revision`, `compare_project_revisions`, `restore_project_revision`).
 - **Інтерфейси підключення до стеку:**
-  1. **Вбудований MCP-сервер (`backend/mcp_server.py`, ендпоінт `/mcp` / `SSE` / `stdio`):** інструменти `generate_speech`, `clone_voice`, `transcribe`, `list_voices`, `list_languages`, `list_personalities`, `check_health`. Обов'язкові змінні середовища:
-     - `OMNIVOICE_MCP_OUTPUT_MODE=files` (повертає шлях до аудіофайлу у `/data/media`, а не важкий base64 у контекст LLM);
-     - `OMNIVOICE_MCP_BASE_PATH=/data/media` (файлова пісочниця).
-  2. **Drop-in сумісні API OpenAI (`/v1/audio/*`) та ElevenLabs (`/elevenlabs`):** `ArcReel` підключає `VoiceStudio` як локальний TTS-провайдер (`http://voicestudio:3900/v1/audio/speech` на Linux або `http://host.docker.internal:3900/v1/audio/speech` на macOS) із ключем `OMNIVOICE_API_KEY`.
+  1. **Вбудований MCP-сервер (`backend/mcp_server.py`, ендпоінт `/mcp`, 27 інструментів):**
+     - *Голос/ASR:* `generate_speech`, `clone_voice`, `describe_voice`, `design_voice`, `transcribe`, `list_voices`, `get_voice`, `search_gallery_voices`, `list_personalities`, `list_languages`, `list_engines`, `list_history`, `get_recent_history`, `get_generation`, `check_health`.
+     - *Дубляж і задачі:* `start_dub_prep`, `list_dub_history`, `list_jobs`, `get_job_status`.
+     - *Проєкти та Pro-інструменти:* `list_projects`, `get_project`, `export_delivery_package`, `list_batch_presets`, `create_batch_report`, `list_project_revisions`, `create_project_revision`, `compare_project_revisions`, `restore_project_revision` (плюс REST `/api/projects/*/preflight`).
+     - **Обов’язкові змінні середовища:**
+       - `OMNIVOICE_SERVER_MODE=1` та `OMNIVOICE_API_KEY` (Bearer-авторизація через Docker NAT);
+       - `OMNIVOICE_MCP_OUTPUT_MODE=files` (повертає шлях до аудіофайлу у `/data/media`, а не важкий base64 у контекст LLM);
+       - `OMNIVOICE_MCP_BASE_PATH=/data/media` (файлова пісочниця; на macOS при нативному запуску — `${DATA_ROOT}/media`);
+       - **`OMNIVOICE_MCP_ALLOWED_HOSTS=voicestudio,voicestudio:3900,yarovision-voice,yarovision-voice:3900,host.docker.internal,host.docker.internal:3900`** (критично для DNS-rebinding allowlist FastMCP при запитах із Docker-мережі `control-net` або `host.docker.internal`);
+       - `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`, `DEEPSEEK_BASE_URL` (для внутрішнього перекладу/очищення тексту всередині `YAROVISION voice`).
+  2. **Drop-in сумісні API OpenAI (`/v1/audio/*`) та ElevenLabs (`/elevenlabs`):** `ArcReel` підключає `YAROVISION voice` як локальний TTS-провайдер (`http://voicestudio:3900/v1/audio/speech` на Linux або `http://host.docker.internal:3900/v1/audio/speech` на macOS) із ключем `OMNIVOICE_API_KEY`.
 - **Керування життєвим циклом «за потребою» (Scale-to-Zero — основний режим):**
-  - За замовчуванням контейнер `voicestudio` має `restart: "no"` і перебуває в стані `stopped` (**`0` МБ RAM, `0` МБ VRAM**). Cold start: ~5–20 с (залежить від завантаження ваг моделі).
-  - Коли надходить задача озвучки, клонування, дубляжу, транскрибації або `ArcReel` звертається до локального TTS, `dsh` (або **Wake Router** у `mcp-docker-ops`) запускає `voicestudio` через `start_service("voicestudio")` (на Linux із перевіркою `gpu_exclusive`), виконує задачу й викликає `stop_service("voicestudio", stop_after_job=True)` (або його присипляє **Idle Auto-Stop Reaper** через `idle_timeout_min = 10`).
+  - За замовчуванням контейнер `voicestudio` має `restart: "no"` і перебуває в стані `stopped` (**`0` МБ RAM, `0` МБ VRAM**). Cold start: ~5–20 с (перше завантаження ваг моделі ~4 ГБ потребує `start_period: 120s–180s`).
+  - `busy_check` для Idle Auto-Stop Reaper: перевірка `GET /api/jobs?status=running` (або MCP `list_jobs(status="running")`), щоб не зупинити активний дубляж чи рендер; `idle_timeout_min = 10`, `gpu_exclusive = true` (на Linux).
+  - Коли надходить задача озвучки, клонування, дубляжу, транскрибації або `ArcReel` звертається до локального TTS, `dsh` (або **Wake Router** у `mcp-docker-ops`) запускає `voicestudio` через `start_service("voicestudio")` (на Linux із перевіркою `gpu_exclusive`), виконує задачу й викликає `stop_service("voicestudio", stop_after_job=True)` (або його присипляє **Idle Auto-Stop Reaper**).
   - Якщо потрібна миттєва розшифровка коротких голосових у Telegram без очікування 10 с cold start, для них можна опціонально тримати fallback на хмарний STT (коли `voicestudio` спить) і будити локальний `voicestudio` лише для важких аудіо/дубляж-задач.
 
-**Відмінності розгортання `VoiceStudio`:**
+**Відмінності розгортання `YAROVISION voice`:**
 
-- **Варіант Linux (`compose.linux.yml`):** запускається офіційний Docker-образ `ghcr.io/debpalash/voicestudio:latest` із `--gpus all` (автовизначення CUDA або ROCm), змонтованими `/data/voicestudio:/app/omnivoice_data` та `/data/media:/data/media`. Важкі пайплайни дубляжу (`Demucs` + `WhisperX`) координуються через `gpu:mutex`, щоб не зіткнутися з `worker-ffmpeg` чи `worker-comfyui`.
+- **Варіант Linux (`compose.linux.yml`):** запускається локально зібраний Docker-образ `yarovision-voice:local` із `--gpus all` (CUDA або ROCm), змонтованими `/data/voicestudio:/app/omnivoice_data` та `/data/media:/data/media`. Важкі пайплайни дубляжу (`Demucs` + `WhisperX`) координуються через `gpu:mutex`, щоб не зіткнутися з `worker-ffmpeg` чи `worker-comfyui`.
 - **Варіант macOS (`compose.macos.yml` + Host):**
-  - *Варіант B1 (Docker CPU):* той самий офіційний образ у OrbStack/Docker Desktop на CPU (підходить для легких TTS-рушіїв на кшталт `KittenTTS`/`sherpa-onnx` без налаштування хоста).
-  - *Варіант B2 (Нативний хост macOS — рекомендовано для Apple Silicon):* локальний запуск VoiceStudio на macOS (`127.0.0.1:3900`) розблоковує **Apple Silicon MLX-Audio, MLX Whisper і MPS**, що прискорює дубляж та клонування в рази; `dsh` і `ArcReel` звертаються до нього через `http://host.docker.internal:3900`.
+  - *Варіант B1 (Docker CPU):* локальна Docker-збірка у OrbStack/Docker Desktop на CPU (підходить для легких TTS-рушіїв на кшталт `KittenTTS`/`sherpa-onnx` без налаштування хоста).
+  - *Варіант B2 (Нативний хост macOS — рекомендовано для Apple Silicon):* локальний запуск `YAROVISION voice` на macOS (`127.0.0.1:3900` через `uv run uvicorn backend.main:app`) розблоковує **Apple Silicon MLX-Audio, MLX Whisper і MPS**, що прискорює дубляж та клонування в рази; `dsh` і `ArcReel` звертаються до нього через `http://host.docker.internal:3900` (із заданим `OMNIVOICE_MCP_ALLOWED_HOSTS`).
 
 ### 2.4 `upscayl/upscayl` (AI-апскейлінг зображень і кадрів на Real-ESRGAN / NCNN Vulkan — Scale-to-Zero)
 

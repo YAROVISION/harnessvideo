@@ -1,6 +1,6 @@
 # Архітектура домашнього відеосервера
 
-Система побудована як модульний стек у **Docker Compose** (зі спільною базою `docker-compose.yml` та платформеними оверлеями **`compose.linux.yml`** і **`compose.macos.yml`**), де головний **Оркестратор у DeepSeek Harness (`dsh`)** працює в режимі **Always-On Core**, автоматично вмикає й вимикає важкі медіаконтейнери (**Scale-to-Zero / On-Demand**) та делегує задачі ізольованим **субагентам сервісів** (`ctx.subagents` / `@deepseek-ai/dsh-subagent-dsh-sdk`), кожен із яких відповідає за свій сервіс (**ArcReel**, **OpenReel Video**, **VoiceStudio**, **Upscayl**, **FFmpeg** або інфраструктуру) і самостійно обирає спосіб його використання.
+Система побудована як модульний стек у **Docker Compose** (зі спільною базою `docker-compose.yml` та платформеними оверлеями **`compose.linux.yml`** і **`compose.macos.yml`**), де головний **Оркестратор у DeepSeek Harness (`dsh`)** працює в режимі **Always-On Core**, автоматично вмикає й вимикає важкі медіаконтейнери (**Scale-to-Zero / On-Demand**) та делегує задачі ізольованим **субагентам сервісів** (`ctx.subagents`, `@deepseek-ai/dsh-subagent-dsh-sdk`), кожен із яких відповідає за свій сервіс (**ArcReel**, **OpenReel Video**, **YAROVISION voice**, **Upscayl**, **FFmpeg** або інфраструктуру) і самостійно обирає спосіб його використання.
 
 ## Загальна схема компонентів
 
@@ -31,7 +31,7 @@ flowchart TD
 
         subgraph video_docker["On-Demand / Scale-to-Zero: Медіасервіси в Docker (restart: no)"]
             arcreel["ArcReel (FastAPI + Worker + FFmpeg + MCP :1241)"]
-            voicestudio_docker["VoiceStudio (Docker CUDA/ROCm або CPU :3900)"]
+            voicestudio_docker["YAROVISION voice (Docker CUDA/ROCm або CPU :3900)"]
             upscayl_linux["Upscayl Worker (Linux Vulkan CLI :3910) [Варіант Linux]"]
             w_ffmpeg["worker-ffmpeg (монтаж, перекодування, прев'ю)"]
             w_extra["Інші сервіси (ComfyUI / майбутні воркери)"]
@@ -41,7 +41,7 @@ flowchart TD
         subgraph macos_host["Нативні сервіси хоста [Варіант macOS]"]
             host_helper["Host Lifecycle Helper :3999 (allowlist start/stop) [опційно]"]
             openreel_mac["OpenReel Desktop (macOS Metal + HTTP MCP)"]
-            voicestudio_mac["VoiceStudio (macOS MLX/MPS + MCP :3900) [опційно нативно]"]
+            voicestudio_mac["YAROVISION voice (macOS MLX/MPS + MCP :3900) [опційно нативно]"]
             upscayl_mac["Upscayl Native CLI (macOS MoltenVK/Metal :3910)"]
             beszel_mac["beszel-agent (нативні температури Apple Silicon)"]
         end
@@ -125,7 +125,7 @@ flowchart TD
 2. **Спеціалізовані субагенти сервісів (1 сервіс = 1 агент-експерт, ефемерні):**
    - Живуть у `.dsh/agents/<service>/` (`AGENT.md` + `SKILL.md` + `profile.cordis.yml`).
    - Кожен субагент підіймається як ізольований дочірній процес `dsh-sdk` **лише на час виконання своєї підзадачі** (`0` МБ RAM у простої, окремий чистий контекст, жодного засмічення пам'яті Оркестратора проміжними логами й ретраями).
-   - **Повна автономія всередині свого сервісу:** субагент сам вирішує, яку модель обрати в `Upscayl`, який рушій (`OmniVoice` / `KittenTTS` / `MLX-Audio`) кращий у `VoiceStudio`, який режим (`Narration`/`Drama`/`Ad`) і бюджет оптимальний в `ArcReel`, чи який кодек (`NVENC` / `VideoToolbox` / `libx264`) застосувати в `FFmpeg`.
+   - **Повна автономія всередині свого сервісу:** субагент сам вирішує, яку модель обрати в `Upscayl`, який рушій (`OmniVoice` / `KittenTTS` / `MLX-Audio`) кращий у `YAROVISION voice`, який режим (`Narration`/`Drama`/`Ad`) і бюджет оптимальний в `ArcReel`, чи який кодек (`NVENC` / `VideoToolbox` / `libx264`) застосувати в `FFmpeg`.
    - Після завершення субагент повертає Оркестратору лише структурований `SubagentResult` (`status`, `decisions_made`, `output_paths`, `preview_path`, `cost`, `warnings`).
 
 ### Приклад виконання мультикрокової задачі
@@ -164,7 +164,7 @@ flowchart TD
    - Тому у складі Always-On **`mcp-docker-ops`** працює легкий **Wake-on-Demand HTTP/MCP Router**: він приймає запити для `arcreel`/`voicestudio`/`openreel`, якщо цільовий сервіс у стані `stopped` — автоматично піднімає його (cold start 3–30 с), дочекається `healthy`, проксує запит і оновлює `last_active_at`.
 3. **Idle Auto-Stop Reaper (запобіжник від забутих контейнерів):**
    - Фоновий цикл у `mcp-docker-ops` кожні 60 секунд опитує запущені On-Demand контейнери.
-   - Якщо `now - last_active_at > IDLE_TIMEOUT_MIN` (наприклад, 10–15 хв) **І** `busy_check == false` (немає активних рендерів `ArcReel GenerationWorker`, `VoiceStudio dub_pipeline` чи задач `worker-ffmpeg`), Reaper автоматично зупиняє контейнер через `SIGTERM`.
+   - Якщо `now - last_active_at > IDLE_TIMEOUT_MIN` (наприклад, 10–15 хв) **І** `busy_check == false` (немає активних рендерів `ArcReel GenerationWorker`, активних задач `YAROVISION voice` у `/api/jobs?status=running` чи задач `worker-ffmpeg`), Reaper автоматично зупиняє контейнер через `SIGTERM`.
 4. **Автономність vs підтвердження:**
    - Автоматичне вмикання (`start_service`) та вимикання простоюючого сервісу (`stop_service` при `busy == false`) виконуються **повністю автономно без запиту підтвердження**.
    - Підтвердження кнопкою в Telegram потрібне **лише** при примусовій зупинці (`force=True`) чи перезапуску під час активного рендеру.
@@ -180,7 +180,7 @@ flowchart TD
    - **Always-On Core (`restart: unless-stopped`):** `dsh` (DeepSeek Harness із `.dsh/skills/`, `config/dsh/`, `/data/media`, `/data/memory`), `docker-socket-proxy`, `mcp-docker-ops` (Lifecycle Controller + Wake Router + Idle Reaper), `mcp-memory`, `redis`, `dashboard` (FastAPI), `beszel-hub`.
    - **On-Demand сервіси (`restart: "no"`):**
      - `arcreel` (Docker-образ `ArcReel/ArcReel`, порт `1241` лише всередину або на `127.0.0.1`, персистентний том `/data/arcreel` + `/data/media`);
-     - `voicestudio` (офіційний headless-образ `ghcr.io/debpalash/voicestudio:latest`, порт `3900` лише на `127.0.0.1` / `control-net`, том `/data/voicestudio` + `/data/media`);
+     - `voicestudio` (`YAROVISION voice`, локальна збірка `yarovision-voice:local` із `../voicestudio/deploy/Dockerfile`, порт `3900` лише на `127.0.0.1` / `control-net`, том `/data/voicestudio` + `/data/media`);
      - `worker-ffmpeg` (воркер монтажу/субтитрів/прев'ю).
 2. **Оверлей Linux (`compose.linux.yml`):**
    - Додає GPU-ресурси для `voicestudio` (`--gpus all` / CUDA або ROCm), `worker-ffmpeg` та опціонального `worker-comfyui` (`deploy.resources.reservations.devices` для NVIDIA або `devices: ["/dev/dri:/dev/dri"]` для Intel/AMD VAAPI).
