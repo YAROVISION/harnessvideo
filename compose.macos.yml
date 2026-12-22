@@ -1,0 +1,32 @@
+# Оверлей для macOS (Apple Silicon):
+# - Paperclip + локальні адаптери (claude_local / opencode_local) працюють нативно на хості
+# - Нативні сервіси (Vaudio :27100, VoiceStudio MLX :3900, YV Reels, Upscayl :3910)
+#   керуються через scripts/macos/host-lifecycle-helper.py (:3999)
+# - Контейнери бачать хост через host.docker.internal
+
+services:
+  mcp-docker-ops:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PLATFORM: macos
+
+  telegram-bot:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  arcreel:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PLATFORM: macos
+      # На macOS у Linux-VM за потреби вимикаємо вкладений bwrap всередині контейнера
+      ARCREEL_DISABLE_BWRAP: "1"
+
+  voicestudio:
+    # На macOS для MLX/MPS рекомендовано нативний запуск на хості (127.0.0.1:3900);
+    # контейнер використовується лише як fallback у CPU-режимі.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PLATFORM: macos

@@ -1,0 +1,59 @@
+{
+  "services": {
+    "vaudio": {
+      "brand": "YAROVISION Vaudio",
+      "mode_macos": "host_helper",
+      "mode_linux": "docker",
+      "port": 27100,
+      "health_url": "http://127.0.0.1:27100/ready",
+      "busy_check_url": "http://127.0.0.1:27100/api/downloads/active",
+      "idle_timeout_min": 10,
+      "cold_start_timeout_sec": 45,
+      "gpu_exclusive": false
+    },
+    "voicestudio": {
+      "brand": "YAROVISION voice",
+      "mode_macos": "host_helper",
+      "mode_linux": "docker",
+      "port": 3900,
+      "health_url": "http://127.0.0.1:3900/health",
+      "busy_check_url": "http://127.0.0.1:3900/api/jobs?status=running",
+      "idle_timeout_min": 10,
+      "cold_start_timeout_sec": 120,
+      "gpu_exclusive": true
+    },
+    "arcreel": {
+      "brand": "YAROVISION Art (YV Art)",
+      "mode_macos": "docker",
+      "mode_linux": "docker",
+      "port": 1241,
+      "health_url": "http://127.0.0.1:1241/health",
+      "busy_check_url": "http://127.0.0.1:1241/api/tasks?status=running",
+      "idle_timeout_min": 15,
+      "cold_start_timeout_sec": 60,
+      "gpu_exclusive": false
+    },
+    "openreel": {
+      "brand": "YAROVISION Reels (YV Reels)",
+      "mode_macos": "host_helper",
+      "mode_linux": "docker",
+      "port": 4100,
+      "health_url": "http://127.0.0.1:4100/health",
+      "busy_check_url": null,
+      "idle_timeout_min": 15,
+      "cold_start_timeout_sec": 45,
+      "gpu_exclusive": true
+    },
+    "upscayl": {
+      "brand": "Upscayl (Post-MVP)",
+      "mode_macos": "host_helper",
+      "mode_linux": "docker",
+      "port": 3910,
+      "health_url": "http://127.0.0.1:3910/health",
+      "busy_check_url": null,
+      "idle_timeout_min": 5,
+      "cold_start_timeout_sec": 20,
+      "gpu_exclusive": true
+    }
+  }
+}

@@ -44,3 +44,11 @@ Use this skill when operating **YAROVISION voice** (port `3900`, service `voices
 - `format`: `"wav"` (default), `"ogg"`, or `"opus"` (requires `files`/`both` mode + `ffmpeg`).
 - `paragraph_gap_ms`: `0–5000` ms pause between paragraphs; `trim_engine_silence`: trims trailing engine silence.
 - Inline tags supported in text: `[pause 800ms]`, `[slow]`, `[fast]`, `[emphasis]`, `[spell]`.
+
+---
+
+## Жорстке СТОП-правило (Definition of Done)
+
+- Щойно цільові файли (`voiceover.wav` / `.mp3` та `subtitles.srt`) у `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/` створені та непусті (`test -s`), **ЗАБОРОНЕНО** робити `take 2`, тестувати інші моделі чи перевіряти код.
+- Якщо ASR-модель (`mlx-community/whisper-large-v3-mlx`) не встановлена і `/v1/audio/transcriptions` повертає `409 asr_model_missing`, **не зациклюйся** — сформуй `subtitles.srt` за точним хронометражем `ffprobe` та текстом сценарію або зафіксуй це в коментарі.
+- Негайно виклич `comment_on_task`, переведи Issue у `done` і заверши роботу.

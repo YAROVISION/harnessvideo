@@ -136,7 +136,7 @@
 **Verification (MVP Gate — до переходу на Phase 4+):**
 - У простої всі медіасервіси вимкнені (`0` МБ VRAM зайнято).
 - Команда або голосове повідомлення в Telegram створює Issue у `Paperclip`, чужі `chat_id` відхиляються.
-- Пройдено **1 повний наскрізний цикл у `Paperclip`:** *Telegram / Issue → `agent-vaudio` → `agent-voicestudio` → `agent-arcreel` / `agent-openreel` → `agent-qa` → прев'ю `<= 48 МБ` + inline `Approval` у Telegram → готовий рілс у `/data/media/outbox/`*.
+- - Пройдено **1 повний наскрізний цикл у `Paperclip` (послідовно через `blockedByIssueIds`):** *Telegram / Issue → `agent-vaudio` → `agent-voicestudio` → `agent-arcreel` → `agent-openreel` → `agent-qa` → прев'ю `<= 48 МБ` + inline `Approval` у Telegram → готовий рілс у `/data/media/outbox/`*.
 - Сервіси автоматично прокинулися через Wake Router, не зупинилися під час `busy_check == true` і заснули після таймауту простою.
 - Прогнано серію з **10 стабільних рілсів** (через `Routines` або вручну) із контролем бюджету в Paperclip UI.
 

@@ -1,0 +1,194 @@
+name: yarovision-harness
+
+networks:
+  socket-proxy-net:
+    internal: true
+  control-net:
+    driver: bridge
+  worker-net:
+    internal: true
+  edge-net:
+    driver: bridge
+
+services:
+  # ============================================================================
+  # ALWAYS-ON CORE (легкий контур керування, ~0% GPU)
+  # ============================================================================
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      INFO: 1
+      PING: 1
+      POST: 1
+      EXEC: 0
+      VOLUMES: 0
+      NETWORKS: 0
+      SYSTEM: 0
+      PRIVILEGED: 0
+      BUILD: 0
+    volumes:
+      - ${DOCKER_SOCK_PATH:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    networks:
+      - socket-proxy-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ${DATA_ROOT:-./data}/redis:/data
+    networks:
+      - control-net
+      - worker-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  mcp-docker-ops:
+    build:
+      context: ./services
+      dockerfile: mcp-docker-ops/Dockerfile
+    image: yarovision-mcp-docker-ops:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      PLATFORM: ${PLATFORM:-macos}
+      DOCKER_PROXY_URL: http://docker-socket-proxy:2375
+      HOST_HELPER_URL: http://host.docker.internal:${HOST_HELPER_PORT:-3999}
+      HOST_HELPER_TOKEN: ${HOST_HELPER_TOKEN:-}
+      REDIS_URL: redis://redis:6379/0
+      IDLE_REAPER_INTERVAL_SEC: ${IDLE_REAPER_INTERVAL_SEC:-60}
+      MIN_FREE_DISK_GB: ${MIN_FREE_DISK_GB:-15}
+    volumes:
+      - ${DATA_ROOT:-./data}/media:/data/media
+    networks:
+      - socket-proxy-net
+      - control-net
+    depends_on:
+      - docker-socket-proxy
+      - redis
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  telegram-bot:
+    build:
+      context: ./services
+      dockerfile: telegram-bot/Dockerfile
+    image: yarovision-telegram-bot:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8095:8095"
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      PAPERCLIP_URL: ${PAPERCLIP_URL:-http://host.docker.internal:3100}
+      PAPERCLIP_API_KEY: ${PAPERCLIP_API_KEY:-}
+      PAPERCLIP_COMPANY_ID: ${PAPERCLIP_COMPANY_ID:-d047a8dd-b78d-43d5-b16b-29f836fc75c2}
+      PAPERCLIP_PRODUCER_AGENT_ID: ${PAPERCLIP_PRODUCER_AGENT_ID:-6ef30b71-698a-4480-a7c3-b655179273e0}
+      MCP_OPS_URL: http://mcp-docker-ops:8090
+    volumes:
+      - ${DATA_ROOT:-./data}/media:/data/media:ro
+    networks:
+      - control-net
+      - edge-net
+    depends_on:
+      - mcp-docker-ops
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8095/health')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================================================
+  # ON-DEMAND / SCALE-TO-ZERO (restart: "no", 0 МБ RAM/VRAM у простої)
+  # ============================================================================
+  arcreel:
+    build:
+      context: ../arcreel
+      dockerfile: Dockerfile
+    image: yarovision-art:local
+    restart: "no"
+    stop_grace_period: 60s
+    ports:
+      - "127.0.0.1:1241:1241"
+    environment:
+      TZ: ${TZ:-Europe/Kyiv}
+      AUTH_USERNAME: ${ARCREEL_AUTH_USERNAME:-admin}
+      AUTH_PASSWORD: ${ARCREEL_AUTH_PASSWORD:-change-me}
+      AUTH_TOKEN_SECRET: ${ARCREEL_AUTH_TOKEN_SECRET:-change-me}
+      MCP_API_KEY: ${ARCREEL_MCP_KEY:-}
+    volumes:
+      - ${DATA_ROOT:-./data}/arcreel:/app/projects
+      - ${DATA_ROOT:-./data}/media:/data/media
+    networks:
+      - control-net
+      - edge-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:1241/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  voicestudio:
+    build:
+      context: ../voicestudio
+      dockerfile: deploy/Dockerfile
+    image: yarovision-voice:local
+    restart: "no"
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:3900:3900"
+    environment:
+      TZ: ${TZ:-Europe/Kyiv}
+      OMNIVOICE_SERVER_MODE: ${OMNIVOICE_SERVER_MODE:-1}
+      OMNIVOICE_API_KEY: ${OMNIVOICE_API_KEY:-}
+      OMNIVOICE_MCP_OUTPUT_MODE: ${OMNIVOICE_MCP_OUTPUT_MODE:-files}
+      OMNIVOICE_MCP_BASE_PATH: ${OMNIVOICE_MCP_BASE_PATH:-/data/media}
+      OMNIVOICE_MCP_ALLOWED_HOSTS: ${OMNIVOICE_MCP_ALLOWED_HOSTS:-voicestudio,voicestudio:3900,yarovision-voice,yarovision-voice:3900,host.docker.internal,host.docker.internal:3900}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL_FAST:-deepseek-chat}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+    volumes:
+      - ${DATA_ROOT:-./data}/voicestudio:/app/omnivoice_data
+      - ${DATA_ROOT:-./data}/media:/data/media
+    networks:
+      - control-net
+      - edge-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
