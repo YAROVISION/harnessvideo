@@ -1,122 +1,138 @@
-# Домашній відеосервер на ноутбуці — Специфікація та план реалізації
+# Домашня фабрика відеорілсів на ноутбуці — Специфікація та план реалізації
 
-Ця директорія містить архітектурну специфікацію, опис компонентів і поетапний план реалізації домашнього відеосервера на базі ноутбука під керуванням **ієрархічної мультиагентної системи в DeepSeek Harness (`dsh`)**: головний **Оркестратор** делегує задачі ефемерним **спеціалізованим субагентам сервісів** (`ctx.subagents`, де кожен агент відповідає за свій сервіс, знає принцип його роботи та сам приймає технічні рішення), із довготривалою **MCP-пам'яттю**, режимом **Scale-to-Zero** та підтримкою **двох варіантів платформи: Linux і macOS**.
+Ця директорія містить узгоджену архітектурну специфікацію, опис компонентів, матрицю ролей і поетапний план реалізації домашньої фабрики відеорілсів на базі ноутбука під керуванням **`Paperclip`** (головний оркестратор) та **`DeepSeek`** (основний LLM-рушій для головних агентів):
+
+- **`Paperclip`** закриває рівень оркестрації (Org Chart, Issues з атомарним checkout, Routines & Schedules, Budget & Cost Controls, Approvals / Review Gates, React UI та Runtime Skill Injection).
+- **`DeepSeek`** виконує головних агентів: Продюсера / Оркестратора (через `claude_local` з Anthropic-сумісним ендпоінтом або `opencode_local`) та вузьких сервісних агентів (`agent-vaudio`, `agent-voicestudio`, `agent-arcreel`, `agent-openreel`, `agent-ffmpeg`, `agent-upscayl` через `opencode_local` / `hermes_local` на швидкій моделі `deepseek-flash` / `deepseek-chat`).
+- Усі важкі медіасервіси працюють за принципом **Scale-to-Zero (On-Demand)** із **`gpu:mutex`**, спільним сховищем **`/data/media`** та підтримкою **Linux** і **macOS (Apple Silicon)**.
+
+---
+
+## Навігація по документах (`harness/spec/`)
+
+| Документ | Призначення |
+| :--- | :--- |
+| **[README.md](./README.md)** | Огляд концепції (`Paperclip` + `DeepSeek` + Scale-to-Zero), структура проєкту, порівняння Linux vs macOS та матриця рішень |
+| **[architecture.md](./architecture.md)** | Схема компонентів (Mermaid), ієрархія `Paperclip → DeepSeek-агенти`, цикл Scale-to-Zero, мережева сегментація, безпека й термозахист |
+| **[components.md](./components.md)** | Специфікація `Paperclip` + адаптерів `DeepSeek`, `mcp-docker-ops`, медіасервісів (`Vaudio`, `VoiceStudio`, `ArcReel`, `OpenReel`, `Upscayl`, `FFmpeg`), `Beszel` і віддаленого доступу |
+| **[implementation-plan.md](./implementation-plan.md)** | Поетапний план реалізації (**Phase 0 – Phase 6**) з **MVP-першим підходом**, гілками Linux/macOS, ADR та матрицею ризиків |
+| **[paperclip-evaluation.md](./paperclip-evaluation.md)** | Архітектурна оцінка переходу з початкового `dsh` на `Paperclip`, закриття інфраструктурних задач і критичні ризики |
+| **[paperclip-agent-roles.md](./paperclip-agent-roles.md)** | Оргструктура агентів у `Paperclip`, вибір адаптерів (`opencode_local`, `hermes_local`, `claude_local`, `codex_local`) і розподіл моделей `DeepSeek` |
+| **[paperclip-vs-gpt6-astra.md](./paperclip-vs-gpt6-astra.md)** | Порівняння підходів: чиста підписка GPT-6 Astra vs фабрика `Paperclip + DeepSeek + локальні сервіси` |
+| **[vaudio-integration-plan.md](./vaudio-integration-plan.md)** | План підключення `YAROVISION Vaudio (VidBee)` на порту `27100` як `agent-vaudio` у `Paperclip` |
+
+---
 
 ## Концепція системи (3 рівні + Scale-to-Zero)
 
-Уся система працює за принципом **Scale-to-Zero (On-Demand Container Lifecycle)**: постійно запущений лише легкий **Always-On Core** (~300–500 МБ RAM, ~0% GPU), а всі важкі медіа-контейнери за замовчуванням **вимкнені (`0` МБ RAM/VRAM, `0%` CPU)** і автоматично вмикаються оркестратором лише тоді, коли приходить відповідна задача, та вимикаються після завершення або по таймауту простою.
+Уся система працює за принципом **Scale-to-Zero (On-Demand Lifecycle)**: постійно запущений лише легкий **Always-On Core** (~300–600 МБ RAM, ~0% GPU), а всі важкі медіасервіси за замовчуванням **вимкнені (`0` МБ RAM/VRAM, `0%` CPU)** і автоматично вмикаються перед виконанням задачі та вимикаються після завершення або по таймауту простою.
 
-1. **Рівень керування (`DeepSeek Harness`: Оркестратор → субагенти сервісів + `MCP Memory` + `docker-socket-proxy` — Always-On):**
-   - **Головний Оркестратор (`dsh-orchestrator`)** працює в Docker на Node.js 24.9+, спілкується з користувачем через Telegram (`long-polling`) та `dsh web` (за `Tailscale` / `Cloudflare Access`), тримає довготривалий контекст через **MCP Memory** (`@modelcontextprotocol/server-memory` або `Cognee`) і керує життєвим циклом контейнерів через **`mcp-docker-ops`** (Lifecycle Controller + Wake Router + Idle Reaper поверх `tecnativa/docker-socket-proxy`).
-   - **Спеціалізовані субагенти сервісів (1 сервіс = 1 агент-експерт через `ctx.subagents` / `@deepseek-ai/dsh-subagent-dsh-sdk`):** запускаються ефемерно в ізольованих дочірніх процесах лише на час підзадачі (`0` МБ RAM у простої). Кожен субагент (`agent-arcreel`, `agent-openreel`, `agent-voicestudio`, `agent-upscayl`, `agent-ffmpeg`, `agent-ops`) має власний `AGENT.md`, `SKILL.md` і `profile.cordis.yml` із доступом **лише до свого сервісу**, знає його внутрішню архітектуру й сам вирішує, як оптимально виконати задачу (модель, пресет, кодек, параметри VRAM).
-   - **Мозок агентів:** хмарні OpenAI-сумісні LLM API (сильніша reasoning-модель для Оркестратора/`agent-arcreel`, швидка й дешева для вузьких виконавців), щоб не витрачати VRAM ноутбука.
-2. **Рівень медіасервісів (`ArcReel` + `OpenReel Video` + `VoiceStudio` + `Upscayl` + `FFmpeg` + нові сервіси — On-Demand / Scale-to-Zero, `restart: "no"`):**
-   - **`ArcReel/ArcReel`** — Docker-native AI-відеостудія (FastAPI + React 19 + черга `GenerationWorker` + FFmpeg + `pyJianYingDraft`, порт `1241`) із вбудованим **Streamable-HTTP MCP-сервером** (`server/remote_mcp.py`).
-   - **`Augani/openreel-video`** — NLE-відеоредактор (CapCut/Premiere-альтернатива) з локальним **HTTP MCP-сервером** (`apps/desktop`) та headless CLI (`packages/agent-runner`). На **Linux** запускається у Docker (`Xvfb` + GPU), на **macOS** — нативно на хості (Apple Silicon Metal/VideoToolbox) із підключенням `dsh` через `host.docker.internal`.
-   - **`YAROVISION voice` (ex-`VoiceStudio`)** — локальна альтернатива ElevenLabs (власна збірка з `../voicestudio/deploy/Dockerfile`, образ `yarovision-voice:local`, порт `3900`, внутрішній сервіс `voicestudio` та змінні `OMNIVOICE_*`) для озвучки, клонування й дизайну голосу в 646 мовах, відеодубляжу (Demucs + WhisperX + діаризація), транскрипції, аудіокниг M4B та виробничих інструментів (Preflight, Delivery Packages, Batch-звіти, Revision History) **on-demand (за потребою)**. Має вбудований **MCP-сервер** (27 інструментів на `/mcp`) і drop-in API OpenAI/ElevenLabs, що дозволяє `ArcReel` використовувати його як безкоштовний локальний TTS, а агенту — розшифровувати голос і робити субтитри без окремого `worker-transcribe`.
-   - **`upscayl/upscayl`** — локальний AI-апскейлер зображень і кадрів на базі **Real-ESRGAN / NCNN Vulkan** (`upscayl-bin` + 7 вбудованих 4× моделей + `exiftool`, headless-воркер на порту `3910`, Scale-to-Zero) для збільшення роздільної здатності обкладинок, референсів, ключових кадрів `ArcReel` та пакетів кадрів із `worker-ffmpeg` без Electron-вікна.
-   - **Допоміжні й нові Docker-сервіси** (`worker-ffmpeg`, опціонально `worker-comfyui` і будь-які майбутні сервіси за стандартом: *контейнер + спільний `/data/media` + MCP/API + `SKILL.md`*).
-3. **Рівень моніторингу та віддаленого доступу (`Beszel` + `FastAPI` дашборд + `Tailscale` / `Cloudflare Tunnel`):**
+1. **Рівень керування (`Paperclip` + `DeepSeek`-агенти + `mcp-docker-ops` — Always-On Core):**
+   - **Оркестратор (`Paperclip` Server + React UI):** керує оргструктурою (Org Chart), чергою задач (**Issues** з атомарним checkout), розкладами (**Routines**), лімітами бюджету (**Budget Controls**) та ручним затвердженням перед публікацією (**Approvals / Review Gates**).
+   - **Telegram-бот (`services/telegram-bot/` — Always-On Bridge до `Paperclip`):** працює через `long-polling` без відкритих портів (з `TELEGRAM_ALLOWED_CHAT_IDS`), приймає текст/посилання/голосові `.ogg`, створює Issues у `Paperclip`, надсилає відео-прев'ю (`<= 48 МБ`) та дає inline-кнопки для `Approval`.
+   - **Головні агенти на базі `DeepSeek`:**
+     - **Продюсер / Оркестратор (CEO):** адаптер `opencode_local` або `claude_local` (`https://api.deepseek.com/anthropic`), модель `deepseek-v4-pro` / `deepseek-reasoner` (або опціонально Claude / GPT-6 Astra). Планує пайплайн, створює підзадачі (Issues) і контролює бюджет.
+     - **Сервісні агенти (`agent-vaudio`, `agent-voicestudio`, `agent-arcreel`, `agent-openreel`, `agent-ffmpeg`, post-MVP `agent-upscayl`):** адаптер `opencode_local` або `hermes_local` (`https://api.deepseek.com`), модель `deepseek-flash` / `deepseek-chat`. Кожен агент отримує власний `SKILL.md` і доступ лише до свого MCP/CLI.
+     - **QA-агент (`agent-qa`, опціонально):** мультимодальна VLM-перевірка ключових кадрів, читабельності субтитрів і звуку перед фінальним `Approval` у Paperclip.
+   - **Керування життєвим циклом (`mcp-docker-ops` + `Host Lifecycle Helper`):** на Linux вмикає/вимикає Docker-контейнери через `tecnativa/docker-socket-proxy` (Wake Router + Idle Reaper); на macOS додатково керує нативними хост-сервісами (`Vaudio`, `VoiceStudio MLX`, `OpenReel Desktop`, `upscayl-bin`) через `host-lifecycle-helper.py` (`127.0.0.1:3999`).
+
+2. **Рівень медіасервісів (`Vaudio` + `VoiceStudio` + `ArcReel` + `OpenReel` + `Upscayl` + `FFmpeg` — On-Demand / Scale-to-Zero):**
+   - **`YAROVISION Vaudio` (`VidBee`, порт `27100`)** — вхідний етап: завантаження відео/аудіо з 1000+ сайтів (YouTube, TikTok, Reels) із cookies, первинна транскрипція та вижимка через MCP (51 інструмент).
+   - **`YAROVISION voice` (ex-`VoiceStudio`, порт `3900`)** — озвучка, zero-shot клонування голосу (646 мов), відеодубляж (`Demucs` + `WhisperX` + діаризація), `.srt` субтитри, аудіокниги M4B та Pro-експорт (`27` MCP-інструментів на `/mcp` + drop-in API OpenAI/ElevenLabs для `ArcReel`).
+   - **`YAROVISION Art` (`YV Art`, ex-`ArcReel`, порт `1241`)** — AI-відеостудія (розкадровка, генерація сцен, черга `GenerationWorker`, FFmpeg / `pyJianYingDraft`, Streamable-HTTP MCP `server/remote_mcp.py`).
+   - **`YAROVISION Reels` (`YV Reels`, ex-`OpenReel Video`)** — NLE-відеоредактор для фінального монтажу, субтитрів і експорту в `/data/media/outbox` (HTTP MCP `apps/desktop` та CLI `packages/agent-runner`). На Linux — Docker (`Xvfb` + GPU); на macOS — нативно на хості (Metal/VideoToolbox).
+   - **`upscayl/upscayl` (`upscayl-bin`, порт `3910`, post-MVP)** — headless AI-апскейлер 4× (Real-ESRGAN / NCNN Vulkan на Linux або MoltenVK/Metal на macOS) для обкладинок і кадрів.
+   - **`worker-ffmpeg` / `worker-comfyui`** — детермінований рендер, нарізка, вшивання субтитрів і генерація прев'ю (викликається як MCP/HTTP/Redis-інструмент без зайвих витрат LLM-токенів).
+
+3. **Рівень моніторингу та віддаленого доступу (`Beszel` + `Tailscale` / `Cloudflare Tunnel`):**
+   - **Paperclip React UI** повністю замінює самописний вебдашборд черг, логів запусків, оргструктури та витрат LLM.
    - **Beszel** збирає реальні температури CPU/GPU/SoC, VRAM, RAM і стан SSD (на Linux — агент у Docker; на macOS — нативний `beszel-agent` на хості).
-   - Власний **`FastAPI` дашборд** показує статуси контейнерів, живий прогрес черг рендеру, логи викликів `dsh` та кнопки ручного перезапуску.
-   - Доступ поза домом — через `Tailscale` або `Cloudflare Tunnel + Access`.
+   - Віддалений доступ із телефона поза домом — через `Tailscale` або `Cloudflare Tunnel + Access`.
 
-## Навігація по документах
+---
 
-- **[architecture.md](file:///Users/kostantinkrivula/Desktop/harness/spec/architecture.md)** — схема компонентів (Mermaid), архітектура Compose-оверлеїв (`docker-compose.yml` + `compose.linux.yml` / `compose.macos.yml`), мережева сегментація, модель безпеки, термозахист і ресурсні обмеження для Linux і macOS.
-- **[components.md](file:///Users/kostantinkrivula/Desktop/harness/spec/components.md)** — специфікація `DeepSeek Harness`, структура `.dsh/skills/*/SKILL.md`, стандарт підключення нових Docker-сервісів, пам'ять агента, інтеграція `ArcReel`, `OpenReel Video` (Linux vs macOS), `YAROVISION voice` (on-demand озвучка, клонування, дубляж, транскрибація, Pro-інструменти, MCP), `Upscayl` (headless `upscayl-bin`), `worker-ffmpeg`, дашборд моніторингу та шлюзи доступу.
-- **[implementation-plan.md](file:///Users/kostantinkrivula/Desktop/harness/spec/implementation-plan.md)** — поетапний план реалізації (**Phase 0 – Phase 6**) із явними гілками **Варіант Linux** та **Варіант macOS** на кожному етапі, таблицею ADR та матрицею ризиків.
-
-## Пропонована структура майбутнього репозиторію
+## Пропонована структура репозиторію
 
 ```text
 .
-├── docker-compose.yml            # Спільна база стеку (dsh, ArcReel, Redis, proxy, dashboard, Beszel Hub)
-├── compose.linux.yml             # Linux-оверлей (NVIDIA/VAAPI GPU, OpenReel Xvfb, Beszel Agent, Tailscale у Docker)
-├── compose.macos.yml             # macOS-оверлей (host.docker.internal міст, налаштування bwrap, без GPU VM)
-├── .env.example                  # Шаблон змінних середовища, API-ключів і токенів MCP
-├── spec/                         # Технічна специфікація та план реалізації
+├── docker-compose.yml            # Спільна база стеку (Paperclip, ArcReel, Redis, proxy, Beszel Hub)
+├── compose.linux.yml             # Linux-оверлей (NVIDIA/VAAPI GPU, OpenReel Xvfb, worker-upscayl, Beszel Agent, Tailscale)
+├── compose.macos.yml             # macOS-оверлей (host.docker.internal міст, без GPU VM)
+├── .env.example                  # Шаблон змінних середовища (DEEPSEEK_API_KEY, PAPERCLIP_*, MCP токени)
+├── spec/                         # Технічна специфікація та план реалізації (8 узгоджених документів)
 │   ├── README.md
 │   ├── architecture.md
 │   ├── components.md
-│   └── implementation-plan.md
-├── .dsh/
-│   ├── agents/                   # Профілі спеціалізованих субагентів сервісів (ctx.subagents / dsh-sdk)
-│   │   ├── arcreel/              # AGENT.md + SKILL.md + profile.cordis.yml (лише MCP ArcReel)
-│   │   ├── openreel/             # AGENT.md + SKILL.md + profile.cordis.yml (лише OpenReel MCP/CLI)
-│   │   ├── voicestudio/          # AGENT.md + SKILL.md + profile.cordis.yml (лише VoiceStudio MCP/API)
-│   │   ├── upscayl/              # AGENT.md + SKILL.md + profile.cordis.yml (лише Upscayl MCP/CLI)
-│   │   ├── ffmpeg/               # AGENT.md + SKILL.md + profile.cordis.yml (лише worker-ffmpeg/Redis)
-│   │   └── ops/                  # AGENT.md + SKILL.md + profile.cordis.yml (лише mcp-docker-ops)
-│   └── skills/                   # Спільні кроссервісні скіли Оркестратора (наприклад, мультикрокові пайплайни)
-│       └── media-pipeline/SKILL.md # Координація: ArcReel → VoiceStudio → Upscayl → OpenReel/FFmpeg
+│   ├── implementation-plan.md
+│   ├── paperclip-evaluation.md
+│   ├── paperclip-agent-roles.md
+│   ├── paperclip-vs-gpt6-astra.md
+│   └── vaudio-integration-plan.md
+├── .dsh/agents/                  # Базові профілі й SKILL.md (переносяться у Paperclip Skill Studio / Runtime)
+│   └── voicestudio/              # Готовий еталонний профіль (AGENT.md, SKILL.md, references/)
 ├── config/
-│   ├── dsh/
-│   │   ├── cordis.yml            # Налаштування Оркестратора (LLM, Telegram, ctx.subagents, UI)
-│   │   └── mcp.yml               # Реєстр MCP-серверів (прив'язується до конкретних субагентів за allowlist)
+│   ├── paperclip/                # Конфігурація адаптерів (opencode_local, claude_local, hermes_local), MCP та ролей
 │   ├── beszel/                   # Налаштування Beszel Hub
-│   ├── homepage/                 # Опціональна панель Homepage (--profile ops)
 │   └── cloudflared/              # Конфігурація Cloudflare Tunnel (якщо обрано замість Tailscale)
 ├── services/
-│   ├── common/                   # Спільні Pydantic-схеми завдань, SQLite WAL моделі, Redis gpu_mutex
-│   ├── mcp-docker-ops/           # Тонкий MCP-сервер поверх docker-socket-proxy та телеметрії заліза
-│   ├── dashboard/                # FastAPI бекенд (REST + WebSocket) та мобільний фронтенд
+│   ├── common/                   # Спільні схеми завдань, Redis gpu:mutex, політика ON_DEMAND_SERVICES
+│   ├── mcp-docker-ops/           # MCP-сервер поверх docker-socket-proxy (Wake Router + Idle Reaper + Thermal Guard)
+│   ├── telegram-bot/             # Always-On Telegram Bridge до Paperclip API (Issues, прев'ю <= 48 МБ, Approvals)
 │   └── workers/
-│       ├── ffmpeg/               # Воркер монтажу, перекодування, прев'ю
+│       ├── ffmpeg/               # Воркер монтажу, перекодування, прев'ю (або HTTP/MCP-обгортка)
 │       ├── upscayl/              # Headless обгортка над upscayl-bin + 7 моделей + exiftool (Linux Docker)
-│       ├── transcribe/           # Опціональний воркер Whisper STT / .srt субтитрів
 │       ├── comfyui/              # Опціональний GPU-воркер ComfyUI (--profile ai, переважно Linux)
 │       └── openreel-linux/       # Dockerfile (Electron + Xvfb + ffmpeg) для Linux-варіанту OpenReel
 ├── data/                         # Персистентні дані (поза git)
 │   ├── media/
-│   │   ├── inbox/                # Вхідні медіаматеріали
+│   │   ├── inbox/                # Вхідні медіаматеріали (у т.ч. завантаження з Vaudio)
 │   │   ├── working/              # Проміжні файли активного рендеру
-│   │   ├── outbox/               # Готові відео та проєкти
+│   │   ├── outbox/               # Готові відео та проєкти після QA/Approval
 │   │   └── tmp/                  # Тимчасові артефакти й прев'ю (TTL-очищення)
+│   ├── paperclip/                # База даних Paperclip (Issues, Org Chart, Routines, Costs, Logs)
 │   ├── arcreel/                  # База даних, асети й проєкти ArcReel
 │   ├── voicestudio/              # Профілі голосів, кеш моделей, SQLite VoiceStudio
-│   ├── models/
-│   │   └── upscayl/              # Кастомні NCNN моделі (.param / .bin) для Upscayl
-│   ├── memory/                   # Персистентний граф / база довготривалої пам'яті агента
-│   ├── db/                       # SQLite (WAL) черги воркерів і аудит-логу
+│   ├── models/upscayl/           # Кастомні NCNN моделі (.param / .bin) для Upscayl
+│   ├── memory/                   # Довготривала пам'ять (опціонально Cognee / server-memory)
 │   └── backups/                  # Локальні резервні копії БД, скілів і конфігурацій
 └── scripts/
     ├── linux/
-    │   ├── check-host.sh         # Перевірка Docker Engine, NVIDIA/VAAPI GPU, lm-sensors, lid switch
+    │   ├── check-host.sh         # Перевірка Docker Engine, NVIDIA/VAAPI GPU, Vulkan, lm-sensors, lid switch
     │   └── install-services.sh   # Підготовка директорій та systemd автозапуску
     ├── macos/
-    │   ├── check-host.sh         # Перевірка OrbStack/Docker, OpenReel Desktop MCP, Homebrew-сенсорів
-    │   ├── host-lifecycle-helper.py # Опціональний allowlist-міст (127.0.0.1:3999) для start/stop нативних macOS-додатків
+    │   ├── check-host.sh         # Перевірка OrbStack/Docker, Vaudio, OpenReel, VoiceStudio MLX, upscayl-bin
+    │   ├── host-lifecycle-helper.py # Allowlist-міст (127.0.0.1:3999) для start/stop нативних macOS-додатків
     │   └── setup-host-agents.sh  # Запуск нативних beszel-agent, Tailscale та caffeinate/pmset
-    └── backup-db.sh              # Спільний скрипт резервного копіювання БД, пам'яті та .dsh/skills
+    └── backup-db.sh              # Спільний скрипт резервного копіювання БД Paperclip, сервісів і скілів
 ```
+
+---
 
 ## Зведене порівняння: Варіант Linux vs Варіант macOS
 
 | Аспект системи | Варіант Linux (`compose.linux.yml`) | Варіант macOS (`compose.macos.yml` + Host) |
 | :--- | :--- | :--- |
-| **Docker-рантайм** | Нативний **Docker Engine + Compose v2** (без VM, без оверхеду) | **OrbStack** *(рекомендовано, швидкий і легкий)* або Docker Desktop (Linux VM) |
+| **Docker-рантайм** | Нативний **Docker Engine + Compose v2** | **OrbStack** *(рекомендовано)* або Docker Desktop |
 | **Команда запуску** | `docker compose -f docker-compose.yml -f compose.linux.yml up -d` | `docker compose -f docker-compose.yml -f compose.macos.yml up -d` |
-| **DeepSeek Harness (`dsh` + `ctx.subagents`)** | Контейнер у Compose (Node.js 24.9+): Оркестратор Always-On + ефемерні субагенти з `PLATFORM=linux` | Контейнер у Compose (Node.js 24.9+): Оркестратор Always-On + ефемерні субагенти з `PLATFORM=macos` |
-| **Субагенти сервісів (`.dsh/agents/*`)** | Знають Linux-інструменти (`NVENC`/`VAAPI`, CUDA, Vulkan `upscayl-bin`, `Xvfb` OpenReel) і звертаються до контейнерів у `control-net` | Знають macOS-інструменти (`VideoToolbox`, `MLX-Audio`/`MLX Whisper`, MoltenVK `upscayl-bin`, нативний `OpenReel`) і ходять через `host.docker.internal` |
-| **ArcReel (`port 1241`)** | Повністю в Docker (`bwrap` працює нативно з `NET_ADMIN`/seccomp) | У Docker (перевірити підтримку user namespaces для `bwrap` у VM або вимкнути вкладену пісочницю `bwrap` всередині контейнера) |
-| **OpenReel Video** | Контейнер `apps/desktop` з **`Xvfb` + GPU passthrough** (`/dev/dri` або NVIDIA) або CLI `agent-runner` | **Нативно на хості macOS** (`OpenReel Desktop` із повним Metal/WebGPU/VideoToolbox/AU) + підключення `dsh` по HTTP MCP через `host.docker.internal` |
-| **`YAROVISION voice` (`voicestudio`, `port 3900`)** | Локальна збірка `yarovision-voice:local` із `../voicestudio/deploy/Dockerfile` у Docker з **CUDA (`--gpus all`)** або **ROCm**; `OMNIVOICE_MCP_ALLOWED_HOSTS` + `OMNIVOICE_SERVER_MODE=1`; запуск on-demand (`restart: "no"`) | **Варіант A:** локальна Docker-збірка на CPU (`lib` / `sherpa-onnx`). **Варіант B *(рекомендовано)*:** нативно на хості macOS (`127.0.0.1:3900`) з **Apple Silicon MLX-Audio / MLX Whisper / MPS** + доступ із Docker через `host.docker.internal:3900` (`OMNIVOICE_MCP_ALLOWED_HOSTS`) |
-| **Upscayl (`upscayl-bin`, `port 3910`)** | Легкий headless Docker-контейнер `worker-upscayl` із **Vulkan GPU** (`/dev/dri` або NVIDIA Vulkan ICD), без Electron і `Xvfb`; Scale-to-Zero (`restart: "no"`) | **Нативно на хості macOS** (`upscayl-bin` через **Apple Silicon Metal / MoltenVK** — бо у Linux VM Docker немає Vulkan GPU) + `host-lifecycle-helper.py` на `host.docker.internal:3910` |
-| **FFmpeg / ComfyUI** | Контейнери в Docker з апаратним GPU (`NVENC`/`VAAPI`, CUDA); транскрибацію бере на себе `VoiceStudio` | `worker-ffmpeg` у Docker (CPU `libx264`) **або** нативний host-сервіс (Apple Silicon `h264_videotoolbox`) через Redis/HTTP; транскрибацію бере `VoiceStudio` |
-| **Моніторинг заліза (`Beszel`)** | `beszel-hub` + `beszel-agent` у Docker із монтуванням `/sys`, `/proc` і `nvidia-smi` | `beszel-hub` у Docker + **нативний `beszel-agent` на macOS** (Homebrew/launchd) для реальних температур MacBook |
-| **Термо- та живлення-менеджмент** | `systemd-logind` (`HandleLidSwitch=ignore`) + `lm-sensors` / `nvidia-smi` | `pmset` / `caffeinate` (робота із закритою кришкою від мережі) + `macmon` / `powermetrics` / Beszel |
-| **Керування життєвим циклом (Scale-to-Zero)** | Усі важкі сервіси (`arcreel`, `voicestudio`, `openreel-desktop`, `worker-*`) — Docker-контейнери з `restart: "no"`; `mcp-docker-ops` вмикає/вимикає їх через `docker-socket-proxy` (`0` МБ RAM/VRAM у простої) | Docker-контейнери (`arcreel`, `worker-ffmpeg`, CPU `voicestudio`) керуються через `docker-socket-proxy` + OrbStack динамічно повертає RAM; нативні `OpenReel`/MLX `VoiceStudio` — через опціональний `host-lifecycle-helper.py` (`host.docker.internal:3999`) |
-| **Віддалений доступ** | Контейнер `tailscale` або `cloudflared` у `edge-net` | Нативний **Tailscale.app** + `tailscale serve` **або** контейнер `cloudflared` у Docker |
+| **Оркестратор `Paperclip` + `DeepSeek` адаптери** | Нативно на хості або в контейнері (Node.js/pnpm) + локальні CLI-адаптери (`opencode_local` / `hermes_local` / `claude_local`) із `DEEPSEEK_API_KEY` | Нативно на хості macOS (або в Docker) + локальні CLI-адаптери (`opencode_local` / `hermes_local` / `claude_local`), щоб без перешкод працювати з хостовими `SKILL.md`, `/data/media` та MCP |
+| **Vaudio (`VidBee`, `port 27100`)** | Docker-сервіс у `control-net` (`restart: "no"`) | Нативний Desktop MCP на хості (`http://host.docker.internal:27100/mcp` + `VIDBEE_AUTOMATION_TOKEN`) під керуванням `Host Lifecycle Helper` |
+| **YAROVISION voice (`voicestudio`, `port 3900`)** | Локальна збірка `yarovision-voice:local` із CUDA (`--gpus all`) або ROCm; `OMNIVOICE_MCP_ALLOWED_HOSTS` | **Рекомендовано нативно на хості (`127.0.0.1:3900`)** з **Apple Silicon MLX-Audio / MLX Whisper / MPS** (або CPU Docker-контейнер) |
+| **YAROVISION Art (`arcreel`, `port 1241`)** | Повністю в Docker (`bwrap` працює нативно з `NET_ADMIN`/seccomp) | У Docker (без вкладеної `bwrap`-пісочниці в Linux VM, якщо обмежує user namespaces) |
+| **YAROVISION Reels (`openreel`)** | Контейнер `apps/desktop` з `Xvfb` + GPU або CLI `agent-runner` | **Нативно на хості macOS** (`OpenReel Desktop` із Metal/WebGPU/VideoToolbox) + HTTP MCP через `host.docker.internal` |
+| **Upscayl (`upscayl-bin`, `port 3910`, post-MVP)** | Легкий headless Docker-контейнер `worker-upscayl` із Vulkan GPU (`/dev/dri` / NVIDIA) | **Нативно на хості macOS** (`upscayl-bin` через Apple Silicon Metal / MoltenVK) + `Host Lifecycle Helper` |
+| **FFmpeg / ComfyUI** | Контейнери в Docker з `NVENC`/`VAAPI`, CUDA | `worker-ffmpeg` у Docker (CPU `libx264`) або нативний host-воркер (`h264_videotoolbox`) |
+| **Моніторинг заліза (`Beszel`)** | `beszel-hub` + `beszel-agent` у Docker (`/sys`, `/proc`, `nvidia-smi`) | `beszel-hub` у Docker + **нативний `beszel-agent` на macOS** (Homebrew/launchd) |
+| **Scale-to-Zero** | 100% через `mcp-docker-ops` → `docker-socket-proxy` | Docker-сервіси через `docker-socket-proxy`; нативні сервіси (`Vaudio`, `VoiceStudio MLX`, `OpenReel`, `upscayl-bin`) через `host-lifecycle-helper.py :3999` |
+| **Віддалений доступ** | Контейнер `tailscale` або `cloudflared` у `edge-net` | Нативний **Tailscale.app** + `tailscale serve` або контейнер `cloudflared` |
+
+---
 
 ## Чекліст відкритих рішень (Decision Matrix)
 
-Перед початком кодування **Phase 1** потрібно зафіксувати 5 параметрів:
-
 | № | Рішення | Варіанти | Рекомендація за замовчуванням |
 | :--- | :--- | :--- | :--- |
-| 1 | **Цільова ОС ноутбука** | **Linux** (`Ubuntu/Debian`) vs **macOS** (`Apple Silicon`) | Вибрати один із двох оверлеїв (`compose.linux.yml` або `compose.macos.yml`); структура підтримує перенесення між ними |
-| 2 | **Набір медіасервісів на старті** | `ArcReel` (AI-студія), `OpenReel Video` (NLE), `VoiceStudio` (голос/дубляж/STT), `Upscayl` (AI-апскейл 4×), `worker-ffmpeg`, `worker-comfyui` | **MVP:** `ArcReel` + `worker-ffmpeg` + `VoiceStudio` + `Upscayl` (усе в режимі Scale-to-Zero); далі підключити `OpenReel` |
-| 3 | **Довготривала пам'ять `dsh`** | `@modelcontextprotocol/server-memory` vs **`Cognee`** (граф знань + векторний пошук) | Старт із **`server-memory`** (мінімум RAM і миттєвий сетап); перехід на `Cognee` при зростанні кількості проєктів і медіа-архівів |
-| 4 | **Хмарний LLM-провайдер** | DeepSeek API vs **OpenRouter** vs Gemini API (OpenAI-compatible шлюз) | **OpenRouter** або **DeepSeek API** — без локального споживання VRAM і з легким перемиканням моделей |
-| 5 | **Віддалений доступ із телефона** | **Tailscale** vs **Cloudflare Tunnel (`cloudflared`) + Access** vs WireGuard + VPS | **Tailscale** для приватного запуску за 5 хв; **Cloudflare Tunnel + Access**, якщо потрібен доступ по власному домену без VPN-клієнта |
+| 1 | **Головний оркестратор** | **`Paperclip`** (Org Chart, Issues, Routines, Approvals, UI) vs самописний `dsh` | **`Paperclip`** — знімає розробку черги, дашборда, бюджетів і кронів |
+| 2 | **LLM-рушій головних агентів** | **`DeepSeek`** (`deepseek-v4-pro`/`reasoner` для CEO, `deepseek-flash`/`chat` для сервісів) vs гібрид із Claude / GPT-6 Astra | **DeepSeek API** для всього конвеєра через `opencode_local` / `claude_local` + опціональна мультимодальна модель для `agent-qa` |
+| 3 | **Цільова ОС ноутбука** | **Linux** (`Ubuntu/Debian`) vs **macOS** (`Apple Silicon`) | Вибрати один оверлей (`compose.linux.yml` або `compose.macos.yml`); на macOS важкі ML/GPU сервіси працюють нативно на хості |
+| 4 | **Обсяг старту (MVP vs Full)** | Повний стек одразу vs **MVP (3–4 сервіси)** | **MVP:** `Paperclip` + `Vaudio` + `VoiceStudio` + `ArcReel`/`OpenReel` + `agent-qa` → після 10 стабільних рілсів підключати `Upscayl`, `Beszel`, `Cognee`, `ComfyUI` |
+| 5 | **Віддалений доступ із телефона** | **Tailscale** vs **Cloudflare Tunnel (`cloudflared`) + Access** | **Tailscale** для приватного старту за 5 хв; **Cloudflare Tunnel + Access** для доступу по HTTPS без VPN |
