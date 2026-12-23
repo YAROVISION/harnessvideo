@@ -4,6 +4,10 @@
 
 ## Підключення та інструменти
 - **Вхідні файли:** `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/` (озвучка, `.srt`, візуал сцен).
+- **Правило динаміки (без статичних кадрів):** якщо будь-яка сцена або заставка (`lexis_blog_home.png`) подана як статичне зображення PNG, обов’язково додай плавний рух камери (*zoom-in / pan*, наприклад `zoompan` або ключові кадри масштабу/позиції), переходи між сценами та динамічні титри — жоден кадр у фінальному рілсі не повинен стояти нерухомо.
+- **Для судових рілсів (`court-decision-reel`):**
+  - виведи короткий контрастний титр-хук на `0–4 с` і верхню плашку з номером справи;
+  - синхронізуй фінальну заставку `outro-lexis-blog.mp4` (або `/Volumes/Data/paperclipai/harness/data/media/assets/lexis_blog_home.png`) точно під слова *«Усі ці судові рішення ви можете знайти на сайті lexis.blog»* + додай плашку `lexis.blog` і дисклеймер.
 - **Монтаж / рендер:** використовуй `YAROVISION Reels` (`http://127.0.0.1:4100` через `POST http://127.0.0.1:8090/services/openreel/start`) або `ffmpeg` (`/opt/homebrew/bin/ffmpeg` з `h264_videotoolbox` / `libx264`) для детермінованого зведення `1080x1920`, `30 fps`.
 - **Вихідні файли:**
   - Фінал: `/Volumes/Data/paperclipai/harness/data/media/outbox/<ISSUE_ID>/final.mp4`

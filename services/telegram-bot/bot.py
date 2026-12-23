@@ -189,6 +189,12 @@ class ApprovalRequest(BaseModel):
     video_path: str | None = None
 
 
+class SendFilesRequest(BaseModel):
+    chat_id: str | None = None
+    text: str
+    file_paths: list[str] = []
+
+
 @app.get("/health")
 async def health() -> dict[str, Any]:
     return {"status": "ok", "polling_enabled": bool(BOT_TOKEN), "allowed_chats": len(ALLOWED_CHATS)}
@@ -225,4 +231,34 @@ async def approval_request(req: ApprovalRequest) -> dict[str, str]:
                     timeout=60.0,
                 )
         await _send_message(cid, f"Approval #{req.approval_id}:\n{req.summary}", reply_markup=markup)
+    return {"status": "sent"}
+
+
+@app.post("/send-files")
+async def send_files(req: SendFilesRequest) -> dict[str, str]:
+    assert http_client is not None
+    targets = [req.chat_id] if req.chat_id else sorted(ALLOWED_CHATS)
+    for cid in targets:
+        if req.text:
+            await _send_message(cid, req.text)
+        for raw_path in req.file_paths:
+            p = Path(raw_path)
+            if not p.is_file():
+                continue
+            if p.stat().st_size > MAX_PREVIEW_BYTES:
+                raise HTTPException(status_code=400, detail=f"File exceeds 48 MB limit: {p.name}")
+            ext = p.suffix.lower()
+            if ext in {".mp4", ".mov", ".webm"}:
+                method, field, mime = "sendVideo", "video", "video/mp4"
+            elif ext in {".mp3", ".wav", ".ogg", ".m4a"}:
+                method, field, mime = "sendAudio", "audio", "audio/mpeg"
+            else:
+                method, field, mime = "sendDocument", "document", "application/octet-stream"
+            with p.open("rb") as f:
+                await http_client.post(
+                    _tg_url(method),
+                    data={"chat_id": cid},
+                    files={field: (p.name, f, mime)},
+                    timeout=60.0,
+                )
     return {"status": "sent"}

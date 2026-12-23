@@ -52,3 +52,15 @@ Use this skill when operating **YAROVISION voice** (port `3900`, service `voices
 - Щойно цільові файли (`voiceover.wav` / `.mp3` та `subtitles.srt`) у `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/` створені та непусті (`test -s`), **ЗАБОРОНЕНО** робити `take 2`, тестувати інші моделі чи перевіряти код.
 - Якщо ASR-модель (`mlx-community/whisper-large-v3-mlx`) не встановлена і `/v1/audio/transcriptions` повертає `409 asr_model_missing`, **не зациклюйся** — сформуй `subtitles.srt` за точним хронометражем `ffprobe` та текстом сценарію або зафіксуй це в коментарі.
 - Негайно виклич `comment_on_task`, переведи Issue у `done` і заверши роботу.
+
+---
+
+## Профіль максимальної якості озвучки за замовчуванням
+
+- **Еталонний голос (Default Voice Profile):** `profile_id: "9ff711cb"` (**«Тетяна Коваль (Еталон)»**, `language: "uk"`, `kind: "clone"`), створений із референсу Vaudio (`/Volumes/Data/paperclipai/harness/data/voicestudio/reference_vaudio.wav`). Використовуй цей `profile_id` за замовчуванням для всіх українських рілсів, якщо користувач не вказав іншого диктора.
+- **Рушій синтезу (TTS):** завжди використовуй **`omnivoice`** (`k2-fsa/OmniVoice` на Apple Silicon MPS / CUDA) — **заборонено** перемикатися на спрощені/легкі рушії (`KittenTTS`, `sherpa-onnx`).
+- **Аудіоформат:** первинний майстер-файл зберігай у нестиснутому **`48 kHz WAV`** (`voiceover.wav`) для монтажу + `voiceover.mp3` для швидкого прев'ю.
+- **Субтитри (ASR):** завжди використовуй **`mlx-community/whisper-large-v3-mlx`** (`word_timestamps=True`, `language="uk"`) на `POST /v1/audio/transcriptions` для найточнішого таймінгу `.srt`.
+
+### Особливості для судових рішень (`court-decision-reel`)
+- Переконайся, що фінальна фраза *«Усі ці судові рішення ви можете знайти на сайті lexis.blog»* чітко озвучена без обрізання, а її таймкод початку зафіксований у `subtitles.srt` та коментарі до Issue (щоб `YAROVISION Art` / `YAROVISION Reels` точно підставили заставку `lexis.blog`).

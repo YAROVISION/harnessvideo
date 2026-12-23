@@ -20,6 +20,7 @@
 | **[paperclip-agent-roles.md](./paperclip-agent-roles.md)** | Оргструктура агентів у `Paperclip`, вибір адаптерів (`opencode_local`, `hermes_local`, `claude_local`, `codex_local`) і розподіл моделей `DeepSeek` |
 | **[paperclip-vs-gpt6-astra.md](./paperclip-vs-gpt6-astra.md)** | Порівняння підходів: чиста підписка GPT-6 Astra vs фабрика `Paperclip + DeepSeek + локальні сервіси` |
 | **[vaudio-integration-plan.md](./vaudio-integration-plan.md)** | План підключення `YAROVISION Vaudio (VidBee)` на порту `27100` як `agent-vaudio` у `Paperclip` |
+| **[api-keys-setup-guide.md](./api-keys-setup-guide.md)** | Покрокова інструкція з підключення API-ключів `OpenRouter` (для `YAROVISION Art`) та `GPT-6 Astra` (для `Paperclip`) |
 
 ---
 
@@ -68,8 +69,11 @@
 │   ├── paperclip-agent-roles.md
 │   ├── paperclip-vs-gpt6-astra.md
 │   └── vaudio-integration-plan.md
-├── .dsh/agents/                  # Базові профілі й SKILL.md (переносяться у Paperclip Skill Studio / Runtime)
-│   └── voicestudio/              # Готовий еталонний профіль (AGENT.md, SKILL.md, references/)
+├── .dsh/
+│   ├── agents/                   # Базові профілі й SKILL.md (переносяться у Paperclip Skill Studio / Runtime)
+│   │   └── voicestudio/          # Готовий еталонний профіль (AGENT.md, SKILL.md, references/)
+│   └── skills/                   # Кроссервісні скіли пайплайнів
+│       └── court-decision-reel/  # Алгоритм створення рілсу за судовим рішенням (+ аутро lexis.blog)
 ├── config/
 │   ├── paperclip/                # Конфігурація адаптерів (opencode_local, claude_local, hermes_local), MCP та ролей
 │   ├── beszel/                   # Налаштування Beszel Hub

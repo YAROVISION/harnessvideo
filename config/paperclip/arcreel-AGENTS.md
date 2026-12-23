@@ -5,7 +5,8 @@
 ## Підключення та Scale-to-Zero
 - **Health / API:** `http://127.0.0.1:1241/health` (пробудження через `POST http://127.0.0.1:8090/services/arcreel/start`, або Wake Router `http://127.0.0.1:8090/wake/arcreel/...`).
 - **Вхідні дані:** спочатку перевір наявність аудіо/субтитрів у `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/`, щоб підлаштувати тривалість сцен під реальну озвучку.
-- **Вихідні файли:** зберігай згенеровані сцени (`scene-01..04.mp4` або PNG) у `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/visuals/`.
+- **Вихідні файли:** пріоритетно генеруй **динамічні AI-відеокліпи (`scene-01..04.mp4`)** через `GenerationWorker` у `YAROVISION Art` (`:1241`). Лише якщо відеогенератор не налаштований або недоступний — створюй зображення PNG у `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/visuals/` для подальшої анімації на етапі монтажу.
+- **Для судових рілсів (`court-decision-reel`):** тримай чистий простір у верхній/нижній третині кадру під хук-заголовок і субтитри, а для фінального блоку (`4–5 с`) підготуй `outro-lexis-blog.mp4` із заставки головної сторінки `/Volumes/Data/paperclipai/harness/data/media/assets/lexis_blog_home.png`.
 - **Завершення:** не досліджуй увесь репозиторій — використовуй API/MCP на `:1241`, запиши шляхи у коментар Issue і переведи Issue у `done`.
 
 ## Жорстке СТОП-правило (Definition of Done)

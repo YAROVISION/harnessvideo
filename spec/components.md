@@ -35,13 +35,16 @@
 Профілі агентів базуються на `SKILL.md` (готові напрацювання з `.dsh/agents/voicestudio/` переносяться у Paperclip майже напряму):
 
 ```text
-.dsh/agents/                 # Еталонні локальні інструкції (джерело для Paperclip Skill Injection)
-├── vaudio/                  # SKILL.md + references/ (51 MCP-інструмент Vaudio)
-├── voicestudio/             # Вже готовий профіль: AGENT.md + SKILL.md + references/
-├── arcreel/                 # SKILL.md (режими, cost_estimation, GenerationWorker)
-├── openreel/                # SKILL.md (таймлайн, MCP / agent-runner)
-├── upscayl/                 # SKILL.md (7+ моделей, -t VRAM, EXIF) [post-MVP]
-└── ffmpeg/                  # SKILL.md (фільтри, NVENC/VideoToolbox, прев'ю <= 48 МБ)
+.dsh/
+├── agents/                  # Профільні інструкції сервісів (джерело для Paperclip Skill Injection)
+│   ├── vaudio/              # SKILL.md + references/ (51 MCP-інструмент Vaudio)
+│   ├── voicestudio/         # Вже готовий профіль: AGENT.md + SKILL.md + references/
+│   ├── arcreel/             # SKILL.md (режими, cost_estimation, GenerationWorker)
+│   ├── openreel/            # SKILL.md (таймлайн, MCP / agent-runner)
+│   ├── upscayl/             # SKILL.md (7+ моделей, -t VRAM, EXIF) [post-MVP]
+│   └── ffmpeg/              # SKILL.md (фільтри, NVENC/VideoToolbox, прев'ю <= 48 МБ)
+└── skills/                  # Наскрізні сценарії для Оркестратора та агентів
+    └── court-decision-reel/ # Тригер судового рішення: хук -> TTS (9ff711cb) -> Art -> Reels -> аутро lexis.blog
 ```
 
 **Стандарт підключення нового медіасервісу (6 кроків під Scale-to-Zero):**
