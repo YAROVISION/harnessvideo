@@ -24,8 +24,11 @@ PAPERCLIP_COMPANY_ID = os.environ.get("PAPERCLIP_COMPANY_ID", "d047a8dd-b78d-43d
 PAPERCLIP_PRODUCER_AGENT_ID = os.environ.get("PAPERCLIP_PRODUCER_AGENT_ID", "6ef30b71-698a-4480-a7c3-b655179273e0")
 MCP_OPS_URL = os.environ.get("MCP_OPS_URL", "http://mcp-docker-ops:8090").rstrip("/")
 MAX_PREVIEW_BYTES = 48 * 1024 * 1024
+DEBOUNCE_SEC = 2.5
 
 http_client: httpx.AsyncClient | None = None
+_pending_chunks: dict[str, list[str]] = {}
+_pending_timers: dict[str, asyncio.Task[None]] = {}
 
 
 def _tg_url(method: str) -> str:
@@ -34,6 +37,8 @@ def _tg_url(method: str) -> str:
 
 def _paperclip_headers() -> dict[str, str]:
     headers = {"Content-Type": "application/json"}
+    if "host.docker.internal" in PAPERCLIP_URL:
+        headers["Host"] = "localhost:3100"
     if PAPERCLIP_API_KEY:
         headers["Authorization"] = f"Bearer {PAPERCLIP_API_KEY}"
     return headers
@@ -134,10 +139,29 @@ async def _handle_update(update: dict[str, Any]) -> None:
     if not text:
         return
 
+    _pending_chunks.setdefault(chat_id, []).append(text)
+    old_timer = _pending_timers.get(chat_id)
+    if old_timer and not old_timer.done():
+        old_timer.cancel()
+    _pending_timers[chat_id] = asyncio.create_task(_flush_text_chunks(chat_id))
+
+
+async def _flush_text_chunks(chat_id: str) -> None:
     try:
-        issue = await _create_paperclip_issue(text, text, chat_id)
-        issue_id = issue.get("id", "created")
-        await _send_message(chat_id, f"Задачу передано в Paperclip (Issue: {issue_id}).")
+        await asyncio.sleep(DEBOUNCE_SEC)
+    except asyncio.CancelledError:
+        return
+    chunks = _pending_chunks.pop(chat_id, [])
+    _pending_timers.pop(chat_id, None)
+    if not chunks:
+        return
+    full_text = "\n".join(chunks)
+    title = chunks[0].splitlines()[0][:120]
+    try:
+        issue = await _create_paperclip_issue(title, full_text, chat_id)
+        issue_ref = issue.get("identifier") or issue.get("id", "created")
+        suffix = f" (об'єднано частин: {len(chunks)})" if len(chunks) > 1 else ""
+        await _send_message(chat_id, f"Задачу передано в Paperclip (Issue: {issue_ref}){suffix}.")
     except Exception as exc:
         await _send_message(chat_id, f"Paperclip недоступний або повернув помилку: {exc}")
 
@@ -158,7 +182,11 @@ async def _polling_loop() -> None:
                 for upd in resp.json().get("result", []):
                     offset = upd["update_id"] + 1
                     await _handle_update(upd)
-        except Exception:
+            else:
+                print(f"[telegram-bot] getUpdates HTTP {resp.status_code}: {resp.text}", flush=True)
+                await asyncio.sleep(5.0)
+        except Exception as exc:
+            print(f"[telegram-bot] polling error: {exc}", flush=True)
             await asyncio.sleep(5.0)
 
 

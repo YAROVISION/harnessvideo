@@ -49,9 +49,10 @@ Use this skill when operating **YAROVISION voice** (port `3900`, service `voices
 
 ## Жорстке СТОП-правило (Definition of Done)
 
-- Щойно цільові файли (`voiceover.wav` / `.mp3` та `subtitles.srt`) у `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/` створені та непусті (`test -s`), **ЗАБОРОНЕНО** робити `take 2`, тестувати інші моделі чи перевіряти код.
-- Якщо ASR-модель (`mlx-community/whisper-large-v3-mlx`) не встановлена і `/v1/audio/transcriptions` повертає `409 asr_model_missing`, **не зациклюйся** — сформуй `subtitles.srt` за точним хронометражем `ffprobe` та текстом сценарію або зафіксуй це в коментарі.
-- Негайно виклич `comment_on_task`, переведи Issue у `done` і заверши роботу.
+- Щойно цільові файли (`voiceover.wav` / `.mp3` та `subtitles.srt`) у `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/` створені та непусті (`test -s`), **ЗАБОРОНЕНО**:
+  - робити `take 2`, тестувати інші моделі чи перевіряти код;
+  - **перечитувати весь `subtitles.srt` у контекст або звіряти/редагувати окремі слова** (це викликає нескінченні міркування!).
+- Для фінального звіту виконай лише 2 короткі команди: `ffprobe` (тривалість `voiceover.wav`) та `tail -n 6 subtitles.srt` (таймкод `lexis.blog`), **негайно** додай коментар зі шляхами й таймкодом, переведи Issue у `done` і заверши роботу.
 
 ---
 

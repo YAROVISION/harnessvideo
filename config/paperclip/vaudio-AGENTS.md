@@ -10,3 +10,6 @@
 ## Жорстке СТОП-правило (Definition of Done)
 - Щойно цільові файли в `/Volumes/Data/paperclipai/harness/data/media/working/<ISSUE_ID>/` створені та непусті (`test -s`), **ЗАБОРОНЕНО** робити повторні спроби, перевіряти інші файли чи оптимізувати вже готове.
 - Негайно виклич `comment_on_task`, переведи Issue у `done` і заверши роботу.
+
+## Довга пам’ять між сесіями (`para-memory-files`)
+- На старті враховуй `/Volumes/Data/paperclipai/harness/data/memory/lessons.md` і `$AGENT_HOME/MEMORY.md`; нові робочі знахідки стисло фіксуй перед завершенням задачі.
